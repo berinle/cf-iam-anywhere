@@ -1,0 +1,190 @@
+const express = require('express');
+const { S3Client, ListObjectsV2Command, PutObjectCommand } = require('@aws-sdk/client-s3');
+const { execSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const app = express();
+const PORT = process.env.PORT || 8080;
+
+// Required environment variables
+const REQUIRED_ENV_VARS = [
+  'CF_INSTANCE_CERT',
+  'CF_INSTANCE_KEY',
+  'IAM_ROLE_ARN',
+  'IAM_TRUST_ANCHOR_ARN',
+  'IAM_PROFILE_ARN',
+  'S3_BUCKET_NAME'
+];
+
+// Validate required environment variables
+function validateEnvironment() {
+  const missing = REQUIRED_ENV_VARS.filter(v => !process.env[v]);
+  if (missing.length > 0) {
+    throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
+  }
+}
+
+// Get temporary AWS credentials using IAM Roles Anywhere
+function getTemporaryCredentials() {
+  const certPath = process.env.CF_INSTANCE_CERT;
+  const keyPath = process.env.CF_INSTANCE_KEY;
+  const roleArn = process.env.IAM_ROLE_ARN;
+  const trustAnchorArn = process.env.IAM_TRUST_ANCHOR_ARN;
+  const profileArn = process.env.IAM_PROFILE_ARN;
+
+  // Verify certificate and key files exist
+  if (!fs.existsSync(certPath)) {
+    throw new Error(`Certificate file not found at: ${certPath}`);
+  }
+  if (!fs.existsSync(keyPath)) {
+    throw new Error(`Private key file not found at: ${keyPath}`);
+  }
+
+  const helperPath = path.join(__dirname, 'aws_signing_helper');
+
+  if (!fs.existsSync(helperPath)) {
+    throw new Error('AWS signing helper not found. Run download-helper.sh first.');
+  }
+
+  const command = `${helperPath} credential-process \
+    --certificate ${certPath} \
+    --private-key ${keyPath} \
+    --role-arn ${roleArn} \
+    --trust-anchor-arn ${trustAnchorArn} \
+    --profile-arn ${profileArn}`;
+
+  try {
+    const output = execSync(command, { encoding: 'utf-8' });
+    const credentials = JSON.parse(output);
+
+    return {
+      accessKeyId: credentials.AccessKeyId,
+      secretAccessKey: credentials.SecretAccessKey,
+      sessionToken: credentials.SessionToken,
+      expiration: credentials.Expiration
+    };
+  } catch (error) {
+    throw new Error(`Failed to obtain credentials: ${error.message}`);
+  }
+}
+
+// Create S3 client with temporary credentials
+function createS3Client() {
+  const credentials = getTemporaryCredentials();
+
+  return new S3Client({
+    region: process.env.AWS_REGION || 'us-east-1',
+    credentials: {
+      accessKeyId: credentials.accessKeyId,
+      secretAccessKey: credentials.secretAccessKey,
+      sessionToken: credentials.sessionToken
+    }
+  });
+}
+
+// Health check endpoint
+app.get('/health', (req, res) => {
+  res.json({
+    status: 'healthy',
+    timestamp: new Date().toISOString(),
+    cfInstance: process.env.CF_INSTANCE_GUID || 'not-in-cf'
+  });
+});
+
+// Test S3 access - list objects in bucket
+app.get('/test-s3', async (req, res) => {
+  try {
+    const s3Client = createS3Client();
+    const bucketName = process.env.S3_BUCKET_NAME;
+
+    const command = new ListObjectsV2Command({
+      Bucket: bucketName,
+      MaxKeys: 10
+    });
+
+    const response = await s3Client.send(command);
+
+    res.json({
+      success: true,
+      bucket: bucketName,
+      objectCount: response.KeyCount || 0,
+      objects: response.Contents?.map(obj => ({
+        key: obj.Key,
+        size: obj.Size,
+        lastModified: obj.LastModified
+      })) || []
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// Upload test file to S3
+app.post('/upload', async (req, res) => {
+  try {
+    const s3Client = createS3Client();
+    const bucketName = process.env.S3_BUCKET_NAME;
+    const timestamp = new Date().toISOString();
+    const key = `test-${timestamp}.txt`;
+    const content = `Test file created at ${timestamp} from CF instance ${process.env.CF_INSTANCE_GUID || 'unknown'}`;
+
+    const command = new PutObjectCommand({
+      Bucket: bucketName,
+      Key: key,
+      Body: content,
+      ContentType: 'text/plain'
+    });
+
+    await s3Client.send(command);
+
+    res.json({
+      success: true,
+      bucket: bucketName,
+      key: key,
+      message: 'File uploaded successfully'
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// Info endpoint - show configuration (without sensitive data)
+app.get('/info', (req, res) => {
+  res.json({
+    cfInstance: {
+      guid: process.env.CF_INSTANCE_GUID || 'not-in-cf',
+      index: process.env.CF_INSTANCE_INDEX || 'not-in-cf',
+      certPath: process.env.CF_INSTANCE_CERT,
+      keyPath: process.env.CF_INSTANCE_KEY
+    },
+    iamRolesAnywhere: {
+      roleArn: process.env.IAM_ROLE_ARN,
+      trustAnchorArn: process.env.IAM_TRUST_ANCHOR_ARN,
+      profileArn: process.env.IAM_PROFILE_ARN
+    },
+    s3: {
+      bucket: process.env.S3_BUCKET_NAME,
+      region: process.env.AWS_REGION || 'us-east-1'
+    }
+  });
+});
+
+// Start server
+try {
+  validateEnvironment();
+  app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+    console.log('Environment validated successfully');
+    console.log(`S3 Bucket: ${process.env.S3_BUCKET_NAME}`);
+  });
+} catch (error) {
+  console.error('Startup error:', error.message);
+  process.exit(1);
+}

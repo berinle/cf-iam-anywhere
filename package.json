@@ -1,0 +1,24 @@
+{
+  "name": "cf-iam-anywhere-s3",
+  "version": "1.0.0",
+  "description": "Minimal Node.js app using Cloud Foundry instance identity with AWS IAM Roles Anywhere for S3 access",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js",
+    "postinstall": "chmod +x download-helper.sh && ./download-helper.sh"
+  },
+  "keywords": [
+    "cloudfoundry",
+    "aws",
+    "iam-roles-anywhere",
+    "s3"
+  ],
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.705.0",
+    "express": "^4.21.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

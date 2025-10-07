@@ -1,0 +1,9 @@
+APP_NAME=YOUR_APP_NAME
+cf set-env $APP_NAME AWS_REGION us-east-1
+
+cf set-env $APP_NAME S3_BUCKET_NAME YOUR_S3_BUCKET_NAME # test-bucket
+cf set-env $APP_NAME IAM_ROLE_ARN YOUR_IAM_ROLE_ARN # arn:aws:iam::ACCOUNT_ID:role/TanzuCF-IAMRolesAnywhere-S3Access
+cf set-env $APP_NAME IAM_TRUST_ANCHOR_ARN YOUR_IAM_TRUST_ANCHOR_ARN # arn:aws:rolesanywhere:us-east-1:ACCOUNT_ID:trust-anchor/TRUST_ANCHOR_ID
+cf set-env $APP_NAME IAM_PROFILE_ARN YOUR_IAM_PROFILE_ARN # arn:aws:rolesanywhere:us-east-1:ACCOUNT_ID:profile/PROFILE_ID
+
+cf restart $APP_NAME

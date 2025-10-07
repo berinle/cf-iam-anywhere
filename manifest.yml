@@ -1,0 +1,8 @@
+---
+applications:
+- name: cf-iam-anywhere-s3
+  memory: 256M
+  instances: 1
+  buildpacks:
+    - nodejs_buildpack
+  command: node app.js
