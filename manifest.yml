@@ -1,6 +1,6 @@
 ---
 applications:
-- name: cf-iam-anywhere-s3
+- name: fiddle
   memory: 256M
   instances: 1
   buildpacks:

@@ -96,7 +96,7 @@ app.get('/health', (req, res) => {
 app.get('/test-s3', async (req, res) => {
   try {
     const s3Client = createS3Client();
-    const bucketName = process.env.S3_BUCKET_NAME;
+    const bucketName = req.query.bucket || process.env.S3_BUCKET_NAME;
 
     const command = new ListObjectsV2Command({
       Bucket: bucketName,
