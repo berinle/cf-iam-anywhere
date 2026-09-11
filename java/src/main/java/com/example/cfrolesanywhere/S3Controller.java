@@ -13,11 +13,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 /** Same endpoints as the Node.js sample so the two can be tested identically. */
 @RestController
@@ -107,6 +109,28 @@ public class S3Controller {
         body.put("key", key);
         body.put("message", "File uploaded successfully");
         return body;
+    }
+
+    /** S3 answered with an error: pass its status (400, 403, 404, ...) and error code through. */
+    @ExceptionHandler(S3Exception.class)
+    public ResponseEntity<Map<String, Object>> onS3Error(S3Exception e) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("source", "s3");
+        body.put("code", e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : null);
+        body.put("error", e.awsErrorDetails() != null ? e.awsErrorDetails().errorMessage() : e.getMessage());
+        return ResponseEntity.status(e.statusCode()).body(body);
+    }
+
+    /**
+     * No S3 call was made: the SDK could not obtain credentials (IAM Roles Anywhere
+     * refused the certificate, files missing, refresh throttled, network). The app is
+     * the one failing to authenticate upstream, so report it as a bad gateway.
+     */
+    @ExceptionHandler(SdkClientException.class)
+    public ResponseEntity<Map<String, Object>> onCredentialError(SdkClientException e) {
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(Map.of("success", false, "source", "credentials", "error", String.valueOf(e.getMessage())));
     }
 
     @ExceptionHandler(Exception.class)

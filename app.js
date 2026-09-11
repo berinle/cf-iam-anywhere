@@ -88,6 +88,30 @@ const s3Client = new S3Client({
   credentials: getTemporaryCredentials
 });
 
+// Map failures to meaningful HTTP status codes instead of a blanket 500:
+//  - S3 answered with an error (400/403/404/...): pass its status and code through
+//  - no S3 call was made because credentials could not be obtained: 502
+//  - anything else: 500
+function sendError(res, error) {
+  const s3Status = error.$metadata?.httpStatusCode;
+  if (s3Status) {
+    return res.status(s3Status).json({
+      success: false,
+      source: 's3',
+      code: error.name,
+      error: error.message
+    });
+  }
+  const isCredentialError = error.message.startsWith('Failed to obtain credentials')
+    || error.message.includes('not found at:')
+    || error.message.includes('AWS signing helper not found');
+  res.status(isCredentialError ? 502 : 500).json({
+    success: false,
+    source: isCredentialError ? 'credentials' : undefined,
+    error: error.message
+  });
+}
+
 // Health check endpoint
 app.get('/health', (req, res) => {
   res.json({
@@ -120,10 +144,7 @@ app.get('/test-s3', async (req, res) => {
       })) || []
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message
-    });
+    sendError(res, error);
   }
 });
 
@@ -151,10 +172,7 @@ app.post('/upload', async (req, res) => {
       message: 'File uploaded successfully'
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message
-    });
+    sendError(res, error);
   }
 });
 
