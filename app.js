@@ -1,6 +1,6 @@
 const express = require('express');
 const { S3Client, ListObjectsV2Command, PutObjectCommand } = require('@aws-sdk/client-s3');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -25,8 +25,15 @@ function validateEnvironment() {
   }
 }
 
-// Get temporary AWS credentials using IAM Roles Anywhere
-function getTemporaryCredentials() {
+// Credentials provider for the AWS SDK.
+//
+// Runs the AWS signing helper, which reads the *current* CF instance certificate
+// and private key (CF rotates them on disk) and calls the IAM Roles Anywhere
+// CreateSession API. Because the returned object carries an `expiration`, the
+// SDK memoizes it and only calls this function again when the credentials are
+// within 5 minutes of expiring. The helper therefore runs about once an hour
+// per app instance instead of once per request.
+async function getTemporaryCredentials() {
   const certPath = process.env.CF_INSTANCE_CERT;
   const keyPath = process.env.CF_INSTANCE_KEY;
   const roleArn = process.env.IAM_ROLE_ARN;
@@ -47,41 +54,39 @@ function getTemporaryCredentials() {
     throw new Error('AWS signing helper not found. Run download-helper.sh first.');
   }
 
-  const command = `${helperPath} credential-process \
-    --certificate ${certPath} \
-    --private-key ${keyPath} \
-    --role-arn ${roleArn} \
-    --trust-anchor-arn ${trustAnchorArn} \
-    --profile-arn ${profileArn}`;
+  const args = [
+    'credential-process',
+    '--certificate', certPath,
+    '--private-key', keyPath,
+    '--role-arn', roleArn,
+    '--trust-anchor-arn', trustAnchorArn,
+    '--profile-arn', profileArn
+  ];
 
+  let output;
   try {
-    const output = execSync(command, { encoding: 'utf-8' });
-    const credentials = JSON.parse(output);
-
-    return {
-      accessKeyId: credentials.AccessKeyId,
-      secretAccessKey: credentials.SecretAccessKey,
-      sessionToken: credentials.SessionToken,
-      expiration: credentials.Expiration
-    };
+    output = execFileSync(helperPath, args, { encoding: 'utf-8' });
   } catch (error) {
     throw new Error(`Failed to obtain credentials: ${error.message}`);
   }
+
+  const credentials = JSON.parse(output);
+  console.log(`Obtained temporary AWS credentials, valid until ${credentials.Expiration}`);
+
+  return {
+    accessKeyId: credentials.AccessKeyId,
+    secretAccessKey: credentials.SecretAccessKey,
+    sessionToken: credentials.SessionToken,
+    expiration: new Date(credentials.Expiration)
+  };
 }
 
-// Create S3 client with temporary credentials
-function createS3Client() {
-  const credentials = getTemporaryCredentials();
-
-  return new S3Client({
-    region: process.env.AWS_REGION || 'us-east-1',
-    credentials: {
-      accessKeyId: credentials.accessKeyId,
-      secretAccessKey: credentials.secretAccessKey,
-      sessionToken: credentials.sessionToken
-    }
-  });
-}
+// One S3 client for the life of the process. Credentials are resolved lazily on
+// the first request and refreshed automatically by the SDK (see above).
+const s3Client = new S3Client({
+  region: process.env.AWS_REGION || 'us-east-1',
+  credentials: getTemporaryCredentials
+});
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -95,7 +100,6 @@ app.get('/health', (req, res) => {
 // Test S3 access - list objects in bucket
 app.get('/test-s3', async (req, res) => {
   try {
-    const s3Client = createS3Client();
     const bucketName = req.query.bucket || process.env.S3_BUCKET_NAME;
 
     const command = new ListObjectsV2Command({
@@ -126,7 +130,6 @@ app.get('/test-s3', async (req, res) => {
 // Upload test file to S3
 app.post('/upload', async (req, res) => {
   try {
-    const s3Client = createS3Client();
     const bucketName = process.env.S3_BUCKET_NAME;
     const timestamp = new Date().toISOString();
     const key = `test-${timestamp}.txt`;

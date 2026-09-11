@@ -2,6 +2,11 @@
 
 Minimal Node.js application demonstrating how to use Cloud Foundry instance identity credentials with AWS IAM Roles Anywhere to obtain temporary AWS credentials for S3 access.
 
+> **Java / Spring Boot?** See [`java/`](java/README.md) for the same demo built on the
+> [IAM Roles Anywhere plugin for the AWS SDK for Java v2](https://github.com/aws-sdk-plugin/roles-anywhere-java),
+> which resolves credentials in-process with no signing helper binary. The Node.js app below
+> still needs the helper: AWS only ships the plugin for Java.
+
 ## Architecture
 
 ```
@@ -149,10 +154,12 @@ curl -X POST https://your-app-url.com/upload
    - Calls IAM Roles Anywhere CreateSession API
    - Returns temporary AWS credentials (AccessKeyId, SecretAccessKey, SessionToken)
 
-3. **S3 Access**: The app uses temporary credentials to:
-   - Initialize AWS S3 SDK client
-   - Perform S3 operations (list, read, write)
-   - Credentials are refreshed on each request
+3. **S3 Access**: The app hands the helper to the AWS SDK as a credentials provider:
+   - One S3 client is created at startup with `credentials: getTemporaryCredentials`
+   - The SDK caches the returned credentials and calls the helper again only when they are
+     within 5 minutes of the `Expiration` it returned, so the helper runs about once an hour
+     per instance rather than once per request
+   - Every refresh re-reads `$CF_INSTANCE_CERT` / `$CF_INSTANCE_KEY`, so rotated certs are picked up
 
 ## Security Features
 

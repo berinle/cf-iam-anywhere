@@ -1,0 +1,17 @@
+---
+applications:
+- name: fiddle-java
+  memory: 1G
+  instances: 1
+  path: target/cf-roles-anywhere-java.jar
+  buildpacks:
+    - java_buildpack_offline   # name on Tanzu foundations; plain "java_buildpack" elsewhere
+  env:
+    # Set the IAM Roles Anywhere and S3 values with `cf set-env` (see ../cfenv-vars.sh.example)
+    # or uncomment and fill them in here:
+    # AWS_REGION: us-east-1
+    # S3_BUCKET_NAME: your-bucket-name
+    # IAM_ROLE_ARN: arn:aws:iam::ACCOUNT_ID:role/TanzuCF-IAMRolesAnywhere-S3Access
+    # IAM_TRUST_ANCHOR_ARN: arn:aws:rolesanywhere:us-east-1:ACCOUNT_ID:trust-anchor/TRUST_ANCHOR_ID
+    # IAM_PROFILE_ARN: arn:aws:rolesanywhere:us-east-1:ACCOUNT_ID:profile/PROFILE_ID
+    JBP_CONFIG_OPEN_JDK_JRE: '{ jre: { version: 17.+ } }'

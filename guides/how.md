@@ -15,14 +15,18 @@
 
   2. Your App Calls AWS Signing Helper
 
-  In app.js:50-55, when you hit /test-s3 or /upload:
+  In app.js, getTemporaryCredentials() is registered as the S3 client's credentials
+  provider. The AWS SDK calls it the first time /test-s3 or /upload needs credentials,
+  and again only when the cached credentials are within 5 minutes of expiring:
 
-  const command = `${helperPath} credential-process \
-    --certificate ${certPath} \         // CF_INSTANCE_CERT
-    --private-key ${keyPath} \          // CF_INSTANCE_KEY
-    --role-arn ${roleArn} \
-    --trust-anchor-arn ${trustAnchorArn} \
-    --profile-arn ${profileArn}`;
+  execFileSync(helperPath, [
+    'credential-process',
+    '--certificate', certPath,          // CF_INSTANCE_CERT
+    '--private-key', keyPath,           // CF_INSTANCE_KEY
+    '--role-arn', roleArn,
+    '--trust-anchor-arn', trustAnchorArn,
+    '--profile-arn', profileArn
+  ]);
 
   3. AWS Signing Helper Does the Magic
 
@@ -56,19 +60,18 @@
 
   5. Your App Uses the Temp Credentials
 
-  // app.js:73-83
-  const credentials = getTemporaryCredentials();
-
-  return new S3Client({
+  // app.js
+  const s3Client = new S3Client({
     region: process.env.AWS_REGION || 'us-east-1',
-    credentials: {
-      accessKeyId: credentials.accessKeyId,      // From AWS
-      secretAccessKey: credentials.secretAccessKey, // From AWS
-      sessionToken: credentials.sessionToken      // From AWS
-    }
+    credentials: getTemporaryCredentials   // returns { accessKeyId, secretAccessKey, sessionToken, expiration }
   });
 
-  Now your S3 client has valid AWS credentials!
+  Because the provider returns an `expiration`, the SDK memoizes the credentials and
+  re-runs the helper only when they are about to expire. One client, created once,
+  serves every request.
+
+  Java note: the Spring Boot variant in java/ replaces steps 2-3 with the IAM Roles
+  Anywhere SDK plugin, which does the CreateSession signing inside the JVM.
 
   Why This Works (The Security Model)
 
